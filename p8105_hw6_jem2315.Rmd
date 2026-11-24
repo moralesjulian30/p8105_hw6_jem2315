@@ -1,0 +1,89 @@
+---
+title: "p8105_hw6_jem2315"
+author: "Julian Morales"
+date: "2026-11-24"
+output: github_document
+---
+```{r message=FALSE, warning=FALSE}
+library(tidyverse)
+library(broom)
+```
+
+## Problem 1
+```{r message=FALSE, warning=FALSE}
+homicide_df = 
+  read_csv("data/homicide-data.csv") |> 
+  janitor::clean_names() |> 
+  mutate(
+    city_state = paste(city,state, sep = ","),
+    solved = case_when(disposition %in% c("Closed without arrest", "Closed by arrest")~ TRUE, 
+                       disposition == "Open/No arrest"~FALSE),
+    victim_age = as.numeric(victim_age)
+  ) |> 
+  filter(!city_state %in% c("Dallas,TX", "Phoenix,AZ", "Kansas City,MO", "Tulsa,AL"),
+         victim_race %in% c("White","Black"))
+
+#Baltimore,MD logistic regression
+baltimore_df = 
+  homicide_df |> 
+  filter(city_state == "Baltimore,MD")
+
+baltimore_fit = glm(
+  solved ~ victim_age + victim_sex + victim_race,
+  data = baltimore_df,
+  family = "binomial"
+)
+
+summary(baltimore_fit)
+
+baltimore_results = 
+  baltimore_fit |> 
+  broom::tidy(
+    conf.int = TRUE,
+    exponentiate = TRUE
+  ) |> 
+  filter(term == "victim_sexMale") |> 
+  select(term, estimate, conf.low, conf.high)
+
+baltimore_results
+
+#logistic regression for all cities
+fit_logistic = function(df) {
+  glm(
+    solved ~ victim_age + victim_sex + victim_race,
+    data = df,
+    family = "binomial"
+  )
+}
+
+city_results = 
+  homicide_df |> 
+  nest(data = -city_state) |> 
+  mutate(
+    models = map(data, fit_logistic),
+    results = map(models, broom::tidy, 
+                  conf.int = TRUE, exponentiate = TRUE)
+  ) |> 
+  unnest(results) |> 
+  filter(term == "victim_sexMale") |> 
+  select(city_state, term, estimate, conf.low, conf.high)
+
+#Plot for city_results
+city_plot = 
+  city_results |> 
+  mutate(
+    city_state = fct_reorder(city_state, estimate)
+  ) |> 
+  ggplot(aes(x = city_state, y = estimate)) +
+  geom_point() +
+  geom_errorbar(
+    aes(ymin = conf.low, ymax = conf.high)
+  ) +
+  geom_hline(yintercept = 1) + 
+  theme(
+  axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 7)
+)
+
+city_plot
+```
+The plot above details US cities and their corresponding odds ratio for solving homicides comparing male victims to female victims adjusting for age and race. Based on these results, most cities have an odds ratio below 1 describing lower odds of having a homicide case solved for male victims compared to that of women victims with the lowest of these odds belonging to New York City, NY. There are 3 cities that have ORs above the null (1) which are Stockton, CA, Minneapolis, MN and Fresno, CA but they are not appreciably distant from an OR of 1. Out of all the cities, 15 of them have potentially insignificant ORs considering the null lays within their 95% confidence intervals.
