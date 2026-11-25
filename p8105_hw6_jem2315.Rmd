@@ -7,6 +7,9 @@ output: github_document
 ```{r message=FALSE, warning=FALSE}
 library(tidyverse)
 library(broom)
+library(p8105.datasets)
+set.seed(1)
+data("weather_df")
 ```
 
 ## Problem 1
@@ -87,3 +90,115 @@ city_plot =
 city_plot
 ```
 The plot above details US cities and their corresponding odds ratio for solving homicides comparing male victims to female victims adjusting for age and race. Based on these results, most cities have an odds ratio below 1 describing lower odds of having a homicide case solved for male victims compared to that of women victims with the lowest of these odds belonging to New York City, NY. There are 3 cities that have ORs above the null (1) which are Stockton, CA, Minneapolis, MN and Fresno, CA but they are not appreciably distant from an OR of 1. Out of all the cities, 15 of them have potentially insignificant ORs considering the null lays within their 95% confidence intervals.
+
+## Problem 2
+
+```{r message = FALSE, warning=FALSE}
+weather_df =
+  weather_df |> 
+  select(tmax, tmin, prcp) |> 
+  drop_na()
+
+weather_fit = lm(
+  tmax ~ tmin + prcp,
+  data = weather_df
+)
+
+summary(weather_fit)
+
+broom::glance(weather_fit)
+
+broom::tidy(weather_fit)
+
+boot_sample = function(df) {
+  df |> 
+    sample_frac(
+      size = 1,
+      replace = TRUE
+    )
+}
+
+fit_linear = function(df) {
+  lm(
+    tmax ~ tmin + prcp,
+    data = df
+  )
+}
+
+bootstrap_results =
+  tibble(
+    strap_number = 1:5000
+  ) |> 
+  mutate(
+    strap_sample = map(strap_number, \(x) boot_sample(weather_df)),
+    models = map(strap_sample, fit_linear)
+  )
+
+r_squared =
+  bootstrap_results |> 
+  mutate(
+    model_summary = map(models, broom::glance)
+  ) |> 
+  unnest(model_summary) |> 
+  select(strap_number, r.squared)
+
+beta_ratios =
+  bootstrap_results |> 
+  mutate(
+    coefficients = map(models, broom::tidy)
+  ) |> 
+  unnest(coefficients) |> 
+  filter(term != "(Intercept)") |> 
+  select(strap_number, term, estimate) |> 
+  pivot_wider(
+    names_from = term,
+    values_from = estimate
+  ) |> 
+  mutate(
+    beta_ratio = tmin/prcp
+  )
+
+final = 
+  r_squared |> 
+  left_join(beta_ratios, by = "strap_number")
+
+distribution_plot = 
+  final |> 
+  pivot_longer(
+    cols = c(r.squared, beta_ratio),
+    names_to = "statistic",
+    values_to = "estimate"
+  ) |> 
+  ggplot(aes(x = estimate)) +
+  geom_histogram(
+    bins = 40
+  ) +
+  facet_wrap(~ statistic, scales = "free") +
+  labs(
+    title = "Distribution of Bootstrap Estimates",
+    x = "Estimated Value",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+
+distribution_plot
+
+estimate_CI =
+  final |> 
+  pivot_longer(
+    cols = c(r.squared, beta_ratio),
+    names_to = "statistic",
+    values_to = "estimate"
+  ) |> 
+  group_by(statistic) |> 
+  summarize(
+    lower_ci = quantile(estimate, probs = 0.025),
+    upper_ci = quantile(estimate, probs = 0.975)
+  )
+
+estimate_CI |> 
+  knitr::kable(caption = "95% Confidence Interval for Estimates")
+```
+The distribution plot above details the distribution of bootstrap estimates: r^2^ and $\beta_1$/$\beta_2$ across 5000 bootstrap samples. For the `beta_ratio` estimate distributions, the data is slightly skewed to the left with the estimated value centering between -200 and -150. For `r_squared` estimate distributions, the estimates seem approximately normally distributed around 0.94. Using the 5000 bootstrap estimates, the 2.5% and 97.5% quantiles were used to get the 95% confidence intervals for both estimates. The 95% confidence interval for r^2^ = (-281.3527414, -126.1529124). The 95% confidence interval for $\beta_1$/$\beta_2$ = (0.9342539, 0.9467185). 
+
+
