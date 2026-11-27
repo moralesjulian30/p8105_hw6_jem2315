@@ -8,6 +8,7 @@ output: github_document
 library(tidyverse)
 library(broom)
 library(p8105.datasets)
+library(modelr)
 set.seed(1)
 data("weather_df")
 ```
@@ -89,6 +90,7 @@ city_plot =
 
 city_plot
 ```
+
 The plot above details US cities and their corresponding odds ratio for solving homicides comparing male victims to female victims adjusting for age and race. Based on these results, most cities have an odds ratio below 1 describing lower odds of having a homicide case solved for male victims compared to that of women victims with the lowest of these odds belonging to New York City, NY. There are 3 cities that have ORs above the null (1) which are Stockton, CA, Minneapolis, MN and Fresno, CA but they are not appreciably distant from an OR of 1. Out of all the cities, 15 of them have potentially insignificant ORs considering the null lays within their 95% confidence intervals.
 
 ## Problem 2
@@ -199,6 +201,103 @@ estimate_CI =
 estimate_CI |> 
   knitr::kable(caption = "95% Confidence Interval for Estimates")
 ```
-The distribution plot above details the distribution of bootstrap estimates: r^2^ and $\beta_1$/$\beta_2$ across 5000 bootstrap samples. For the `beta_ratio` estimate distributions, the data is slightly skewed to the left with the estimated value centering between -200 and -150. For `r_squared` estimate distributions, the estimates seem approximately normally distributed around 0.94. Using the 5000 bootstrap estimates, the 2.5% and 97.5% quantiles were used to get the 95% confidence intervals for both estimates. The 95% confidence interval for r^2^ = (-281.3527414, -126.1529124). The 95% confidence interval for $\beta_1$/$\beta_2$ = (0.9342539, 0.9467185). 
+The distribution plot above details the distribution of bootstrap estimates: r^2^ and $\beta_1$/$\beta_2$ across 5000 bootstrap samples. For the `beta_ratio` estimate distributions, the data is slightly skewed to the left with the estimated value centering between -200 and -150. For `r_squared` estimate distributions, the estimates seem approximately normally distributed around 0.94. Using the 5000 bootstrap estimates, the 2.5% and 97.5% quantiles were used to get the 95% confidence intervals for both estimates. The 95% confidence interval for r^2^ = (-281.3527414, -126.1529124). The 95% confidence interval for $\beta_1$/$\beta_2$ = (0.9342539, 0.9467185).
 
+## Problem 3
+
+```{r message=FALSE, warning=FALSE}
+#data cleaning
+birthweight_df = read_csv("data/birthweight.csv") |> 
+  janitor::clean_names() |> 
+  mutate(
+    babysex = factor(babysex, levels = c(1,2), labels = c("male", "female")),
+    malform = factor(malform, levels = c(0,1) , labels = c("absent", "present")),
+    frace = factor(frace, 
+                   levels = c(1,2,3,4,8,9), 
+                   labels = c("White","Black","Asian","Puerto Rican", "Other", 
+                              "Unknown")),
+    mrace = factor(mrace, 
+                   levels = c(1,2,3,4,8), 
+                   labels = c("White","Black","Asian","Puerto Rican", "Other"))
+  )
+
+# Missing values check
+birthweight_df |> 
+  summarize(
+    across(everything(), \(x) sum(is.na(x)))
+  )
+
+# Proposed model
+bwt_model1 = lm(bwt ~ momage + smoken, data = birthweight_df)
+
+bwt_model1 |> 
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+
+# Proposed model plot
+bwt_model1_plot =
+  birthweight_df |> 
+  add_predictions(bwt_model1) |> 
+  add_residuals(bwt_model1) |> 
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.5) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed"
+  ) +
+  labs(
+    x = "Predicted Birth weight",
+    y = "Residual"
+  )
+
+bwt_model1_plot
+```
+
+For my proposed model for birth weight, I used a hypothesis-driven approach to develop my model, to test how maternal characteristics impact birth weight, using mother's age at delivery and the average number of cigarettes smoked per day during pregnancy as main effects. These 2 predictors were chosen because of the body of research that has shown how an increased maternal age is associated with a higher risk of lower birth weights and how smoking during pregnancy is associated with higher risk of lower birth weights (because of its impact on fetal and neonatal development). In this analysis, a multiple regression analysis will be conducted considering that more than one variable will be modeled as a main effect. Based on previous research I would expect a negative linear trend where an increase in maternal age and increase in average smoking will reflect lower birth weights. The model is only considering these 2 predictors as main effects because I did not hypothesize that the association between birth weight and average smoking differed by maternal age.
+
+```{r message=FALSE, warning=FALSE}
+# Model 2: length at birth + gestational age
+bwt_model2 = lm(bwt ~ blength + gaweeks, data = birthweight_df)
+
+bwt_model2 |> 
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+# Model 3: head circumference + length + sex
+bwt_model3 = lm(bwt ~ bhead * blength * babysex, data = birthweight_df)
+
+bwt_model3 |> 
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+
+# Cross validation
+cv_df =
+  crossv_mc(birthweight_df, 100) |> 
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  ) |> 
+  mutate(
+    model1 = map(train, \(df) lm(bwt ~ momage + smoken, data = df)),
+    model2 = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    model3 = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
+  ) |> 
+  mutate(
+    rmse_model1 = map2_dbl(model1, test, rmse),
+    rmse_model2 = map2_dbl(model2, test, rmse),
+    rmse_model3 = map2_dbl(model3, test, rmse)
+  )
+
+cv_df |> 
+  select(starts_with("rmse")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_"
+  ) |> 
+  mutate(model = fct_reorder(model, rmse)) |> 
+  ggplot(aes(x = model, y = rmse)) + geom_violin()
+```
+
+Based on the violin plot above, my proposed model (Model 1) had the highest cross-validated prediction error, with rmse estimates concentrated around 500 grams. Model 2 performed better, with rmse estimates concentrated around 325 grams, and Model 3 performed the best, with estimates concentrated around 285 grams. These results suggest that head circumference, length at birth, sex, and their interactions, are better predictors of birth weight than maternal age and smoking during pregnancy.
 
